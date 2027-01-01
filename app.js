@@ -349,7 +349,7 @@ function missionRow(m){
 let deployType="tactical";
 // What's typed in the deploy form, kept across re-renders.
 let draft={};
-function setDraft(k,v){ draft[k]=v; }
+document.addEventListener("input",e=>{ const k=e.target.dataset.draft; if(k) draft[k]=e.target.value; });
 const sel=(k,id)=>String(draft[k])===String(id)?" selected":"";
 function vDeploy(){
   const isRe = deployType==="redeploy";
@@ -366,12 +366,12 @@ function vDeploy(){
           <option value="redeploy"${deployType==="redeploy"?" selected":""}>Redeploy — move between fortresses</option>
         </select>
       </div>
-      <div class="field"><label class="field-l">Description</label><input class="inp" id="d-desc" placeholder="${isRe?'e.g. Top up spending wallet':'e.g. Salary, lunch, Grab ride'}" value="${esc(draft.desc||"")}" data-input="setDraft:desc"></div>
-      <div class="field"><label class="field-l">Amount (${S.currency})</label><input class="inp" id="d-amt" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(draft.amt||"")}" data-input="setDraft:amt"></div>
+      <div class="field"><label class="field-l">Description</label><input class="inp" id="d-desc" placeholder="${isRe?'e.g. Top up spending wallet':'e.g. Salary, lunch, Grab ride'}" value="${esc(draft.desc||"")}" data-draft="desc"></div>
+      <div class="field"><label class="field-l">Amount (${S.currency})</label><input class="inp" id="d-amt" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(draft.amt||"")}" data-draft="amt"></div>
       ${isRe
-        ? `<div class="field"><label class="field-l">From fortress</label><select class="inp" id="d-from" data-change="setDraft:from">${liveForts.map(f=>`<option value="${f.id}"${sel("from",f.id)}>${esc(f.name)} — ${showAmt(f.cents)}</option>`).join("")}</select></div>
-           <div class="field"><label class="field-l">To fortress</label><select class="inp" id="d-to" data-change="setDraft:to">${S.fortresses.map(f=>`<option value="${f.id}"${sel("to",f.id)}>${esc(f.name)}${isBurning(f)?" (on fire)":""}</option>`).join("")}</select></div>`
-        : `<div class="field"><label class="field-l">Fortress</label><select class="inp" id="d-fort" data-change="setDraft:fort">${(deployType==="recruit"?S.fortresses:liveForts).map(f=>`<option value="${f.id}"${sel("fort",f.id)}>${esc(f.name)}${isBurning(f)?" (on fire)":""}</option>`).join("")}</select></div>`
+        ? `<div class="field"><label class="field-l">From fortress</label><select class="inp" id="d-from" data-draft="from">${liveForts.map(f=>`<option value="${f.id}"${sel("from",f.id)}>${esc(f.name)} — ${showAmt(f.cents)}</option>`).join("")}</select></div>
+           <div class="field"><label class="field-l">To fortress</label><select class="inp" id="d-to" data-draft="to">${S.fortresses.map(f=>`<option value="${f.id}"${sel("to",f.id)}>${esc(f.name)}${isBurning(f)?" (on fire)":""}</option>`).join("")}</select></div>`
+        : `<div class="field"><label class="field-l">Fortress</label><select class="inp" id="d-fort" data-draft="fort">${(deployType==="recruit"?S.fortresses:liveForts).map(f=>`<option value="${f.id}"${sel("fort",f.id)}>${esc(f.name)}${isBurning(f)?" (on fire)":""}</option>`).join("")}</select></div>`
       }
     </div>
     ${liveForts.length===0&&deployType!=="recruit"?'<div class="hint" style="text-align:left;margin:0 0 10px">All fortresses are on fire. Log income as New recruits to reconquer one before deploying.</div>':''}
@@ -790,7 +790,7 @@ async function confirmReset(){ if(!confirm("Reset everything? All data will be l
 // To add a button action, add its function to ACTIONS.
 const ACTIONS = {go,toggleEye,onDeployTypeChange,deploy,delTx,delFort,allClear,closeCamp,completeMission,delMission,
   openModal,closeModal,submitRename,submitRenameFort,submitFort,submitInv,submitCamp,submitCampUpdate,submitMission,submitMissionUpdate,
-  exportData,importData,setDraft,confirmReset,obAddFort,obRmFort,finishSetup,acceptGate,sendFeedback};
+  exportData,importData,confirmReset,obAddFort,obRmFort,finishSetup,acceptGate,sendFeedback};
 const runAct = (name, args) => { if(Object.hasOwn(ACTIONS,name)) ACTIONS[name](...args); };
 $id("root").addEventListener("click", e => {
   const el = e.target.closest("[data-act]");
