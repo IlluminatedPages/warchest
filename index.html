@@ -70,7 +70,10 @@ svg{display:block}
 .two-col{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}
 .two-col-even{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 /* tablet: stack columns, narrow icon rail */
-@media(max-width:780px) and (min-width:621px){.two-col,.two-col-even{grid-template-columns:1fr}.sidebar{width:56px}.nav-label{display:none}.sidebar-footer{display:none}}
+.mobile-menu-btn{display:none;background:none;border:0.5px solid var(--border);color:var(--tan);padding:6px 9px;border-radius:6px;align-items:center}
+.mobile-menu-btn:hover{border-color:var(--bronze);color:var(--bronze)}
+.mobile-menu-btn .ico{font-size:16px}
+@media(max-width:780px) and (min-width:621px){.two-col,.two-col-even{grid-template-columns:1fr}.sidebar{width:56px}.nav-label{display:none}.sidebar-footer{display:none}.mobile-menu-btn{display:inline-flex}}
 
 /* phone: sidebar becomes a bottom nav bar */
 @media(max-width:620px){
@@ -112,9 +115,6 @@ svg{display:block}
   .fort-amt{font-size:13px}
   .panel{padding:12px}
 }
-.mobile-menu-btn{display:none;background:none;border:0.5px solid var(--border);color:var(--tan);padding:6px 9px;border-radius:6px;align-items:center}
-.mobile-menu-btn:hover{border-color:var(--bronze);color:var(--bronze)}
-.mobile-menu-btn .ico{font-size:16px}
 
 .panel{background:var(--panel);border:0.5px solid var(--border);border-radius:var(--r);padding:13px 15px}
 .panel-t{font-size:11px;font-weight:600;color:var(--bronze);letter-spacing:1px;text-transform:uppercase;margin-bottom:11px;display:flex;align-items:center;justify-content:space-between}
@@ -188,6 +188,7 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 .hint{font-size:10px;color:var(--tan-dim);margin-top:6px;text-align:center}
 
 .toast{position:fixed;top:18px;right:18px;background:#16261d;border:0.5px solid var(--green);border-radius:var(--r);padding:10px 16px;font-size:12px;color:var(--green);z-index:100;animation:slidein 0.25s ease;max-width:320px}
+.toast button{background:none;border:none;color:inherit;font-weight:600;text-decoration:underline;padding:4px 0 4px 10px;cursor:pointer}
 .toast.err{background:#2a1a18;border-color:var(--red);color:var(--red)}
 .toast.bronze-toast{background:#2a2114;border-color:var(--bronze);color:var(--bronze)}
 .toast.fire-toast{background:#2a1109;border-color:var(--fire);color:var(--fire)}
@@ -278,12 +279,14 @@ const TYPES = {
   ambush:   {label:"Ambush loss",     dot:"#c25a4a", income:false},
   recruit:  {label:"New recruits",    dot:"#5aa978", income:true},
   redeploy: {label:"Redeploy",        dot:"#7d7468", income:false},
+  campaign: {label:"Campaign",        dot:"#7d7468", income:false},
 };
 
 const ic = (id,cls="ico") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><use href="#${id}"/></svg>`;
 const $id = s => document.getElementById(s);
 const esc = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const todayISO = () => new Date().toISOString().slice(0,10);
+// Local calendar date, not UTC: in Singapore UTC is still "yesterday" until 8 am.
+const todayISO = () => { const d=new Date(), z=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`; };
 const fmtDate = iso => { const d=new Date(iso+"T00:00:00"); return d.toLocaleDateString("en-SG",{day:"numeric",month:"short"}); };
 const daysUntil = iso => { const a=new Date(todayISO()+"T00:00:00"), b=new Date(iso+"T00:00:00"); return Math.round((b-a)/86400000); };
 const uid = () => S.nextId++;
@@ -297,16 +300,40 @@ function showAmt(cents, opts={}){
 }
 function unitWord(){ return revealMoney ? "" : "troops"; }
 
-async function save(){ await Store.set("warchest_v12", JSON.stringify(S)); }
+const STORE_KEY = "warchest_v12";
+async function save(){ await Store.set(STORE_KEY, JSON.stringify(S)); }
 async function load(){
-  const raw = await Store.get("warchest_v12");
+  const raw = await Store.get(STORE_KEY);
   if(raw){ try{ S = Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATE)), JSON.parse(raw)); }catch(e){} }
+  linkOldMovements(S);
+}
+
+// Movements saved before v1.4 don't record which campaign or receiving fortress they belong to.
+// Link the ones that can be matched with certainty; the rest stay as they are.
+function linkOldMovements(st){
+  const linked=(c,leg)=>st.transactions.some(t=>t.campId===c.id && t.leg===leg);
+  st.transactions.forEach(t=>{
+    if(t.type==="redeploy" && t.toId==null){
+      const m=st.fortresses.filter(f=>f.id!==t.fortId && t.desc.endsWith(` → ${f.name})`));
+      if(m.length===1) t.toId=m[0].id;
+    } else if(t.type==="tactical" && t.desc.startsWith("Campaign launched: ")){
+      const c=st.campaigns.find(c=>t.desc==="Campaign launched: "+c.name && c.deployed===-t.amount && !linked(c,"launch"));
+      if(c) Object.assign(t,{type:"campaign",campId:c.id,leg:"launch"});
+    } else if((t.type==="recruit"||t.type==="ambush") && t.desc.startsWith("Campaign concluded: ")){
+      const c=st.campaigns.find(c=>c.closed && t.desc==="Campaign concluded: "+c.name && c.deployed+campPL(c)===t.amount && !linked(c,"recall"));
+      if(c) Object.assign(t,{type:"campaign",campId:c.id,leg:"recall",pl:campPL(c)});
+    }
+  });
 }
 
 const isBurning = f => f.cents < 0;
 function totalCents(){ return S.fortresses.reduce((a,f)=>a+f.cents,0); }
 function sumType(t){ return S.transactions.filter(x=>x.type===t).reduce((a,x)=>a+x.amount,0); }
-function totalLosses(){ return S.transactions.filter(x=>x.amount<0 && x.type!=="redeploy").reduce((a,x)=>a+x.amount,0); }
+const campPL = c => Math.round(c.deployed*c.returnPct/100);
+// Campaign troops are still yours: only the profit or loss on recall counts as income or losses.
+function campaignResult(sign){ return S.transactions.filter(x=>x.leg==="recall" && x.pl*sign>0).reduce((a,x)=>a+x.pl,0); }
+function totalIncome(){ return sumType("recruit")+campaignResult(1); }
+function totalLosses(){ return S.transactions.filter(x=>x.amount<0 && x.type!=="redeploy" && x.type!=="campaign").reduce((a,x)=>a+x.amount,0)+campaignResult(-1); }
 function onCampaign(){ return S.campaigns.filter(c=>!c.closed).reduce((a,c)=>a+c.deployed,0); }
 function trainingPct(){ return Math.abs(totalCents())%100; }
 function anyBurning(){ return S.fortresses.some(isBurning); }
@@ -319,7 +346,7 @@ function processInvasions(){
       const fort=S.fortresses.find(f=>f.id===i.fortId);
       if(fort){
         fort.cents -= i.amount;
-        S.transactions.push({id:uid(),desc:`Invasion: ${i.name}`,type:"tactical",amount:-i.amount,fortId:fort.id,date:fmtDate(i.date)});
+        S.transactions.push({id:uid(),desc:`Invasion: ${i.name}`,type:"tactical",amount:-i.amount,fortId:fort.id,date:fmtDate(i.date),iso:i.date});
         i.resolved=true; i.breached = fort.cents<0;
         struck.push({name:i.name, breached:i.breached, fort:fort.name});
       } else {
@@ -330,7 +357,37 @@ function processInvasions(){
   return struck;
 }
 
-function toast(msg, kind=""){ document.querySelectorAll(".toast").forEach(t=>t.remove()); const t=document.createElement("div"); t.className="toast"+(kind?" "+kind:""); t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(),3000); }
+function toast(msg, kind="", undo=false){
+  document.querySelectorAll(".toast").forEach(t=>t.remove());
+  const t=document.createElement("div"); t.className="toast"+(kind?" "+kind:""); t.textContent=msg;
+  if(undo){ const b=document.createElement("button"); b.textContent="Undo"; b.onclick=undoLast; t.appendChild(b); }
+  document.body.appendChild(t); setTimeout(()=>t.remove(),undo?8000:3500);
+}
+// Undo restores the state from just before the last reversal or import, unless something changed since.
+let undoPoint=null;
+async function undoLast(){
+  if(!undoPoint || JSON.stringify(S)!==undoPoint.after){ toast("Too late to undo — something else has changed","err"); return; }
+  S=JSON.parse(undoPoint.before); undoPoint=null;
+  await save(); render(); toast("Undone");
+}
+
+function strikeMsg(struck){
+  const b=struck.filter(s=>s.breached);
+  if(struck.length===1) return b.length?`${struck[0].name} struck — ${struck[0].fort} breached!`:`${struck[0].name} struck and was paid from ${struck[0].fort}`;
+  return `${struck.length} invasions struck`+(b.length?` — ${[...new Set(b.map(s=>s.fort))].join(", ")} breached!`:"");
+}
+const strikeKind = struck => struck.some(s=>s.breached)?"fire-toast":"bronze-toast";
+// Re-check bills while the app stays open, not only when the page loads.
+async function checkDay(){
+  if(!S.setupDone) return;
+  const newDay=S.lastProcessed!==todayISO();
+  const struck=processInvasions();
+  if(!newDay && !struck.length) return;
+  S.lastProcessed=todayISO();
+  await save();
+  if(!modal) render();   // an open form would lose its text; closing it renders anyway
+  if(struck.length) toast(strikeMsg(struck),strikeKind(struck));
+}
 
 function render(){
   const root=$id("root");
@@ -359,7 +416,7 @@ function render(){
         ${navBtn("missions","i-target","Missions")}
         <div class="sidebar-footer">
           <div class="cmd">Commander ${esc(S.commander||"")} <button onclick="openModal('rename')" aria-label="Rename commander">${ic("i-edit")}</button></div>
-          <div class="links"><button onclick="sendFeedback()">Feedback</button> · <button onclick="openModal('disclaimer')">About</button><br><button onclick="exportData()">Export</button> · <button onclick="confirmReset()">Reset</button></div>
+          <div class="links"><button onclick="sendFeedback()">Feedback</button> · <button onclick="openModal('disclaimer')">About</button><br><button onclick="exportData()">Export</button> · <button onclick="importData()">Import</button> · <button onclick="confirmReset()">Reset</button></div>
         </div>
       </nav>
       <main class="main" id="main">${renderView()}</main>
@@ -380,7 +437,7 @@ function toggleEye(){ revealMoney=!revealMoney; render(); }
 function briefingText(){
   const burning=S.fortresses.filter(isBurning);
   if(burning.length){
-    return `<b>${ic("i-fire")} Fortress under siege —</b> <b>${esc(burning[0].name)}</b> has been breached and is on fire (${showAmt(burning[0].cents)}). Reconquer it by marching troops in until it returns to zero. It cannot fund anything until liberated.`;
+    return `<b>${ic("i-fire")} Fortress under siege —</b> <b>${esc(burning[0].name)}</b> has been breached and is on fire (${showAmt(burning[0].cents)}). Reconquer it by sending in recruits (income) or redeploying troops until it returns to zero. It cannot fund anything until liberated.`;
   }
   const tt=totalCents();
   const ambush=Math.abs(sumType("ambush"));
@@ -433,6 +490,7 @@ function renderOnboarding(){
       ${atCap?`<div class="hint">You can add more fortresses later from the Fortress Manager.</div>`:""}
     </div>
     <button class="btn" style="width:100%;justify-content:center" onclick="finishSetup()">Assume command ${ic("i-swords")}</button>
+    <button class="btn-ghost" style="width:100%;margin-top:8px" onclick="importData()">Restore from a backup file</button>
   </div></div>`;
 }
 function obFortRow(f,i){
@@ -460,7 +518,7 @@ async function finishSetup(){
 function renderView(){ return ({dashboard:vDashboard,deploy:vDeploy,fortresses:vFortresses,invasions:vInvasions,campaigns:vCampaigns,missions:vMissions}[view]||(()=>""))(); }
 
 function vDashboard(){
-  const tt=totalCents(), inc=sumType("recruit"), loss=totalLosses(), oc=onCampaign();
+  const tt=totalCents(), inc=totalIncome(), loss=totalLosses(), oc=onCampaign();
   const trainC=trainingPct();
   return `
   <div>
@@ -514,6 +572,7 @@ function txRow(t){
   const cfg=TYPES[t.type]||{label:t.type,dot:"#888"};
   let amt;
   if(t.type==="redeploy"){ amt=`<span class="tx-amt tan">${showAmt(Math.abs(t.amount))}</span>`; }
+  else if(t.type==="campaign"){ amt=`<span class="tx-amt tan">${showAmt(t.amount,{plus:true})}</span>`; }
   else if(t.amount>0){ amt=`<span class="tx-amt pos">${showAmt(t.amount,{plus:true})}</span>`; }
   else { amt=`<span class="tx-amt" style="color:${t.type==='ambush'?'var(--red)':'var(--tan)'}">${showAmt(t.amount)}</span>`; }
   return `<div class="tx">
@@ -547,6 +606,10 @@ function missionRow(m){
 
 // ---------- DEPLOY ----------
 let deployType="tactical";
+// What's typed in the deploy form, kept across re-renders.
+let draft={};
+function setDraft(k,v){ draft[k]=v; }
+const sel=(k,id)=>String(draft[k])===String(id)?" selected":"";
 function vDeploy(){
   const isRe = deployType==="redeploy";
   const liveForts = S.fortresses.filter(f=>!isBurning(f));
@@ -554,8 +617,6 @@ function vDeploy(){
   <div class="panel">
     <div class="panel-t"><span class="left">${ic("i-swords")} Deploy troops — log a movement</span></div>
     <div class="form-grid">
-      <div class="field"><label class="field-l">Description</label><input class="inp" id="d-desc" placeholder="${isRe?'e.g. Top up spending wallet':'e.g. Salary, lunch, Grab ride'}"></div>
-      <div class="field"><label class="field-l">Amount (${S.currency})</label><input class="inp" id="d-amt" type="number" min="0" step="0.01" placeholder="0.00"></div>
       <div class="field"><label class="field-l">Movement type</label>
         <select class="inp" id="d-type" onchange="onDeployTypeChange(this.value)">
           <option value="tactical"${deployType==="tactical"?" selected":""}>Tactical deployment — planned spending</option>
@@ -564,13 +625,15 @@ function vDeploy(){
           <option value="redeploy"${deployType==="redeploy"?" selected":""}>Redeploy — move between fortresses</option>
         </select>
       </div>
+      <div class="field"><label class="field-l">Description</label><input class="inp" id="d-desc" placeholder="${isRe?'e.g. Top up spending wallet':'e.g. Salary, lunch, Grab ride'}" value="${esc(draft.desc||"")}" oninput="setDraft('desc',this.value)"></div>
+      <div class="field"><label class="field-l">Amount (${S.currency})</label><input class="inp" id="d-amt" type="number" min="0" step="0.01" placeholder="0.00" value="${esc(draft.amt||"")}" oninput="setDraft('amt',this.value)"></div>
       ${isRe
-        ? `<div class="field"><label class="field-l">From fortress</label><select class="inp" id="d-from">${liveForts.map(f=>`<option value="${f.id}">${esc(f.name)} — ${showAmt(f.cents)}</option>`).join("")}</select></div>
-           <div class="field"><label class="field-l">To fortress</label><select class="inp" id="d-to">${S.fortresses.map(f=>`<option value="${f.id}">${esc(f.name)}${isBurning(f)?" (on fire)":""}</option>`).join("")}</select></div>`
-        : `<div class="field"><label class="field-l">Fortress</label><select class="inp" id="d-fort">${liveForts.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join("")}</select></div>`
+        ? `<div class="field"><label class="field-l">From fortress</label><select class="inp" id="d-from" onchange="setDraft('from',this.value)">${liveForts.map(f=>`<option value="${f.id}"${sel("from",f.id)}>${esc(f.name)} — ${showAmt(f.cents)}</option>`).join("")}</select></div>
+           <div class="field"><label class="field-l">To fortress</label><select class="inp" id="d-to" onchange="setDraft('to',this.value)">${S.fortresses.map(f=>`<option value="${f.id}"${sel("to",f.id)}>${esc(f.name)}${isBurning(f)?" (on fire)":""}</option>`).join("")}</select></div>`
+        : `<div class="field"><label class="field-l">Fortress</label><select class="inp" id="d-fort" onchange="setDraft('fort',this.value)">${(deployType==="recruit"?S.fortresses:liveForts).map(f=>`<option value="${f.id}"${sel("fort",f.id)}>${esc(f.name)}${isBurning(f)?" (on fire)":""}</option>`).join("")}</select></div>`
       }
     </div>
-    ${liveForts.length===0?'<div class="hint" style="text-align:left;margin:0 0 10px">All fortresses are on fire. Reconquer one (redeploy troops into it) before deploying.</div>':''}
+    ${liveForts.length===0&&deployType!=="recruit"?'<div class="hint" style="text-align:left;margin:0 0 10px">All fortresses are on fire. Log income as New recruits to reconquer one before deploying.</div>':''}
     <button class="btn" onclick="deploy()">${ic("i-swords")} ${isRe?"Redeploy":"Deploy"}</button>
   </div>
   <div class="panel">
@@ -594,8 +657,9 @@ async function deploy(){
     if(isBurning(from)){ toast("Can't redeploy out of a burning fortress","err"); return; }
     if(from.cents<cents){ toast(`${from.name} only has ${showAmt(from.cents)}`,"err"); return; }
     from.cents-=cents; to.cents+=cents;
-    S.transactions.push({id:uid(),desc:`${desc} (${from.name} → ${to.name})`,type:"redeploy",amount:-cents,fortId:fromId,date:fmtDate(todayISO())});
+    S.transactions.push({id:uid(),desc:`${desc} (${from.name} → ${to.name})`,type:"redeploy",amount:-cents,fortId:fromId,toId,date:fmtDate(todayISO()),iso:todayISO()});
     const reconquered = to.cents>=0 && (to.cents-cents)<0;
+    draft={};
     await save(); render();
     toast(reconquered?`${to.name} reconquered! The fire is out.`:`Redeployed ${troops(cents)} troops: ${from.name} → ${to.name}`, reconquered?"bronze-toast":"");
     return;
@@ -604,31 +668,44 @@ async function deploy(){
   const fortId=parseInt($id("d-fort").value);
   const fort=S.fortresses.find(f=>f.id===fortId);
   if(!fort){ toast("Choose a fortress","err"); return; }
-  if(isBurning(fort)){ toast("That fortress is on fire — reconquer it first","err"); return; }
   const income=TYPES[deployType].income;
-  const tx={id:uid(),desc,type:deployType,amount:income?cents:-cents,fortId,date:fmtDate(todayISO())};
+  if(isBurning(fort) && !income){ toast("That fortress is on fire — reconquer it first","err"); return; }
+  if(!income && cents>fort.cents && !confirm(`${fort.name} only holds ${showAmt(fort.cents)}. Spending ${showAmt(cents)} will breach it and set it on fire. Deploy anyway?`)) return;
+  const tx={id:uid(),desc,type:deployType,amount:income?cents:-cents,fortId,date:fmtDate(todayISO()),iso:todayISO()};
   const wasNeg=fort.cents<0;
   fort.cents=fort.cents+tx.amount;
   S.transactions.push(tx);
   const reconquered = wasNeg && fort.cents>=0;
+  draft={};
   await save(); render();
-  toast(income?`+${troops(cents)} recruits arrived at ${fort.name}`:`${troops(cents)} troops deployed — ${TYPES[deployType].label}`);
+  if(isBurning(fort) && !income) toast(`${fort.name} has been breached and is on fire!`,"fire-toast");
+  else if(reconquered) toast(`${fort.name} reconquered! The fire is out.`,"bronze-toast");
+  else toast(income?`+${troops(cents)} recruits arrived at ${fort.name}`:`${troops(cents)} troops deployed — ${TYPES[deployType].label}`);
 }
 async function delTx(id){
   const tx=S.transactions.find(t=>t.id===id); if(!tx) return;
+  const fort=S.fortresses.find(f=>f.id===tx.fortId);
+  const before=JSON.stringify(S);
+  let hit=fort;   // the fortress that may lose troops
   if(tx.type==="redeploy"){
-    // reverse a transfer: amount stored negative on source; need the "to" — encoded in desc only, so reverse via stored fortId (source) + parse not reliable. Store both next time; for now block.
-    const m=tx.desc.match(/\(([^→]+) → ([^)]+)\)$/);
-    // best-effort: re-credit source, debit dest by matching names
-    const from=S.fortresses.find(f=>f.id===tx.fortId);
-    if(from) from.cents+=Math.abs(tx.amount);
-    if(m){ const to=S.fortresses.find(f=>f.name===m[2].trim()); if(to) to.cents-=Math.abs(tx.amount); }
-  } else {
-    const fort=S.fortresses.find(f=>f.id===tx.fortId);
-    if(fort) fort.cents=fort.cents-tx.amount;
-  }
+    const to=S.fortresses.find(f=>f.id===tx.toId);
+    if(!fort||!to){ toast("Can't reverse this — one of its fortresses is unknown or abandoned","err"); return; }
+    fort.cents+=Math.abs(tx.amount); to.cents-=Math.abs(tx.amount); hit=to;
+  } else if(tx.type==="campaign"){
+    const c=S.campaigns.find(x=>x.id===tx.campId);
+    if(!fort||!c){ toast("Can't reverse this — its fortress was abandoned","err"); return; }
+    if(tx.leg==="launch"){
+      if(c.closed){ toast("Reverse the campaign's recall first","err"); return; }
+      S.campaigns=S.campaigns.filter(x=>x!==c);
+    } else c.closed=false;
+    fort.cents-=tx.amount;
+  } else if(fort) fort.cents-=tx.amount;
   S.transactions=S.transactions.filter(t=>t.id!==id);
-  await save(); render(); toast("Movement reversed");
+  undoPoint={before,after:JSON.stringify(S)};
+  await save(); render();
+  const wasBurning=hit && JSON.parse(before).fortresses.find(f=>f.id===hit.id).cents<0;
+  const breached=hit && isBurning(hit) && !wasBurning;
+  toast(breached?`Movement reversed — ${hit.name} is now on fire`:"Movement reversed", breached?"fire-toast":"", true);
 }
 
 // ---------- FORTRESSES ----------
@@ -648,7 +725,7 @@ function vFortresses(){
           ${burning?'<span class="badge b-fire">'+ic("i-fire")+' On fire</span>':''}</div>
           <div style="font-size:19px;font-weight:600;color:${burning?'var(--fire)':'var(--bronze)'}">${showAmt(f.cents)}</div>
         </div>
-        ${burning?`<div style="font-size:11px;color:var(--fire);margin-bottom:8px">Breached and occupied. March troops in (Redeploy) until it reaches zero to reconquer it. It cannot fund movements while burning.</div>`:""}
+        ${burning?`<div style="font-size:11px;color:var(--fire);margin-bottom:8px">Breached and occupied. Send in recruits (income) or redeploy troops until it reaches zero to reconquer it. It cannot fund movements while burning.</div>`:""}
         <div style="display:flex;justify-content:flex-end;gap:8px">
           <button class="btn-danger" onclick="delFort(${f.id})">Abandon</button>
         </div>
@@ -716,7 +793,7 @@ function vCampaigns(){
       <button class="mini-btn" onclick="openModal('camp')">+ Launch campaign</button></div>
     ${open.map(c=>{
       const col=c.returnPct>=0?"var(--green)":"var(--red)";
-      const pl=Math.round(c.deployed*c.returnPct/100);
+      const pl=campPL(c);
       return `<div class="detail-card">
         <div class="detail-top">
           <div><div style="font-size:14px;font-weight:600">${esc(c.name)}</div>
@@ -734,16 +811,16 @@ function vCampaigns(){
         </div>
       </div>`;
     }).join("")||'<div class="empty">No active campaigns. Launch one to track an investment.</div>'}
-    ${closed.length?`<div class="lbl" style="margin-top:14px">Concluded campaigns</div>${closed.map(c=>{const pl=Math.round(c.deployed*c.returnPct/100);return `<div class="camp"><div class="camp-top"><div class="camp-n">${esc(c.name)}</div><span class="badge b-neutral">Concluded</span></div><div class="camp-meta"><span>${showAmt(c.deployed)} deployed</span><span style="color:${pl>=0?'var(--green)':'var(--red)'}">${pl>=0?"+":"−"}${showAmt(Math.abs(pl))}</span></div></div>`;}).join("")}`:""}
+    ${closed.length?`<div class="lbl" style="margin-top:14px">Concluded campaigns</div>${closed.map(c=>{const pl=campPL(c);return `<div class="camp"><div class="camp-top"><div class="camp-n">${esc(c.name)}</div><span class="badge b-neutral">Concluded</span></div><div class="camp-meta"><span>${showAmt(c.deployed)} deployed</span><span style="color:${pl>=0?'var(--green)':'var(--red)'}">${pl>=0?"+":"−"}${showAmt(Math.abs(pl))}</span></div></div>`;}).join("")}`:""}
   </div>`;
 }
 async function closeCamp(id){
   const c=S.campaigns.find(x=>x.id===id); if(!c)return;
-  const pl=Math.round(c.deployed*c.returnPct/100);
+  const pl=campPL(c);
   const target=S.fortresses.find(f=>!isBurning(f))||S.fortresses[0];
   if(!confirm(`Recall troops from ${c.name}? Proceeds settle into ${target?target.name:"your fortress"}.`)) return;
   c.closed=true;
-  if(target){ target.cents=target.cents+c.deployed+pl; S.transactions.push({id:uid(),desc:`Campaign concluded: ${c.name}`,type:pl>=0?"recruit":"ambush",amount:c.deployed+pl,fortId:target.id,date:fmtDate(todayISO())}); }
+  if(target){ target.cents=target.cents+c.deployed+pl; S.transactions.push({id:uid(),desc:`Campaign concluded: ${c.name}`,type:"campaign",campId:c.id,leg:"recall",pl,amount:c.deployed+pl,fortId:target.id,date:fmtDate(todayISO()),iso:todayISO()}); }
   await save(); render(); toast(`Troops recalled from ${c.name}`);
 }
 
@@ -790,6 +867,7 @@ function renderModal(){
       <button class="btn-ghost" style="justify-content:flex-start;text-align:left" onclick="sendFeedback()">Send feedback</button>
       <button class="btn-ghost" style="justify-content:flex-start;text-align:left" onclick="closeModal();openModal('disclaimer')">About / privacy</button>
       <button class="btn-ghost" style="justify-content:flex-start;text-align:left" onclick="exportData()">Export data</button>
+      <button class="btn-ghost" style="justify-content:flex-start;text-align:left" onclick="importData()">Import data</button>
       <button class="btn-ghost" style="justify-content:flex-start;text-align:left;border-color:#4a2a28;color:var(--red)" onclick="confirmReset()">Reset everything</button>
     </div>
     <div class="modal-actions"><button class="btn-ghost" onclick="closeModal()">Close</button></div>`;
@@ -864,7 +942,7 @@ async function submitInv(){
   modal=null;
   const struck=processInvasions();
   await save(); render();
-  if(struck.length){ const s=struck[0]; toast(s.breached?`${s.name} struck immediately — ${s.fort} breached!`:`${s.name} struck and was paid from ${s.fort}`, s.breached?"fire-toast":"bronze-toast"); }
+  if(struck.length) toast(strikeMsg(struck),strikeKind(struck));
   else toast(`Invasion declared: ${name} on ${fmtDate(date)}`,"bronze-toast");
 }
 async function submitCamp(){
@@ -877,8 +955,9 @@ async function submitCamp(){
   if(isBurning(fort)){ toast("That fortress is on fire","err"); return; }
   if(fort.cents<amt){ toast(`${fort.name} only has ${showAmt(fort.cents)}`,"err"); return; }
   fort.cents-=amt;
-  S.campaigns.push({id:uid(),name,deployed:amt,returnPct:0,closed:false});
-  S.transactions.push({id:uid(),desc:`Campaign launched: ${name}`,type:"tactical",amount:-amt,fortId,date:fmtDate(todayISO())});
+  const campId=uid();
+  S.campaigns.push({id:campId,name,deployed:amt,returnPct:0,closed:false});
+  S.transactions.push({id:uid(),desc:`Campaign launched: ${name}`,type:"campaign",campId,leg:"launch",amount:-amt,fortId,date:fmtDate(todayISO()),iso:todayISO()});
   modal=null; await save(); render(); toast(`Campaign "${name}" launched`,"bronze-toast");
 }
 async function submitCampUpdate(){ const c=S.campaigns.find(x=>x.id===modal.ref); if(!c)return; const v=parseFloat($id("m-1").value); if(isNaN(v)){ toast("Enter a return %","err"); return; } c.returnPct=v; modal=null; await save(); render(); toast("Campaign intel updated"); }
@@ -895,14 +974,85 @@ async function submitMissionUpdate(){ const m=S.missions.find(x=>x.id===modal.re
 const FEEDBACK_URL = "";  // e.g. "https://forms.gle/xxxx" or "mailto:you@email.com?subject=Warchest%20feedback"
 function sendFeedback(){
   if(FEEDBACK_URL){ window.open(FEEDBACK_URL, "_blank"); }
-  else { toast("Feedback link not set yet — add FEEDBACK_URL in the code","err"); }
+  else { toast("The feedback form isn't open yet. Please message whoever invited you.","err"); }
   modal=null; render();
 }
-function exportData(){ const blob=new Blob([JSON.stringify(S,null,2)],{type:"application/json"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="warchest-data.json"; a.click(); toast("Data exported"); }async function confirmReset(){ if(!confirm("Reset everything? All data will be lost permanently.")) return; S=JSON.parse(JSON.stringify(DEFAULT_STATE)); obForts=[{name:"",balance:""}]; obName=""; await save(); render(); }
+function exportData(){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:"application/json"}));
+  a.download=`warchest-data-${todayISO()}.json`; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  toast("Data exported");
+}
+
+// Rebuild a backup field by field, so a damaged or edited file can't break the app. Throws if it isn't usable.
+function readBackup(text){
+  const d=JSON.parse(text);
+  const bad=()=>{ throw new Error("bad backup"); };
+  if(!d||typeof d!=="object"||d.setupDone!==true) bad();
+  const ids=new Set();
+  const list=k=>{ const v=d[k]??[]; return Array.isArray(v)?v:bad(); };
+  const int=v=>Number.isSafeInteger(v)?v:bad();
+  const num=v=>Number.isFinite(v)?v:bad();
+  const str=v=>typeof v==="string"?v:bad();
+  const day=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(new Date(v+"T00:00:00"))?v:bad();
+  const own=v=>{ if(int(v)<1||ids.has(v)) bad(); ids.add(v); return v; };
+  const pos=v=>int(v)>0?v:bad();
+  const st=Object.assign(JSON.parse(JSON.stringify(DEFAULT_STATE)),{
+    setupDone:true, agreed:true, commander:str(d.commander),
+    currency:/^[A-Z]{3}$/.test(d.currency)?d.currency:bad(),
+    fortresses:list("fortresses").map(f=>({id:own(f.id),name:str(f.name),cents:int(f.cents)})),
+    campaigns:list("campaigns").map(c=>({id:own(c.id),name:str(c.name),deployed:pos(c.deployed),returnPct:num(c.returnPct),closed:!!c.closed})),
+    missions:list("missions").map(m=>({id:own(m.id),name:str(m.name),target:pos(m.target),current:int(m.current),done:!!m.done})),
+    invasions:list("invasions").map(i=>({id:own(i.id),name:str(i.name),amount:pos(i.amount),date:day(i.date),fortId:int(i.fortId),resolved:!!i.resolved,breached:!!i.breached})),
+    transactions:list("transactions").map(t=>{
+      const o={id:own(t.id),desc:str(t.desc),type:Object.hasOwn(TYPES,t.type)?t.type:bad(),amount:int(t.amount),fortId:int(t.fortId),date:str(t.date)};
+      if(t.iso!=null) o.iso=day(t.iso);
+      if(t.toId!=null) o.toId=int(t.toId);
+      if(o.type==="campaign"){
+        o.campId=int(t.campId); o.leg=t.leg==="launch"||t.leg==="recall"?t.leg:bad();
+        if(o.leg==="recall") o.pl=int(t.pl);
+      }
+      return o;
+    }),
+  });
+  if(!st.fortresses.length) bad();
+  st.nextId=Math.max(...ids)+1;
+  linkOldMovements(st);
+  return st;
+}
+function importData(){
+  const inp=document.createElement("input"); inp.type="file"; inp.accept=".json,application/json";
+  inp.style.display="none"; document.body.appendChild(inp);
+  inp.onchange=async()=>{ const f=inp.files[0]; inp.remove(); if(f) await restoreBackup(f); };
+  inp.oncancel=()=>inp.remove();
+  inp.click();
+}
+async function restoreBackup(file){
+  let st;
+  try{ st=readBackup(await file.text()); }
+  catch(e){ toast("That file isn't a Warchest backup, or it's damaged. Nothing was changed.","err"); return; }
+  const size=x=>`${x.fortresses.length} fortress${x.fortresses.length===1?"":"es"} and ${x.transactions.length} movement${x.transactions.length===1?"":"s"}`;
+  if(S.setupDone && !confirm(`Replace everything here (${size(S)}) with the backup for Commander ${st.commander} (${size(st)})?`)) return;
+  const before=S.setupDone?JSON.stringify(S):null;
+  S=st; modal=null; view="dashboard"; draft={};
+  const struck=processInvasions();   // bills that fell due since the backup was made
+  S.lastProcessed=todayISO();
+  undoPoint=before?{before,after:JSON.stringify(S)}:null;
+  await save(); render();
+  toast("Backup restored."+(struck.length?" "+strikeMsg(struck):""), struck.length?strikeKind(struck):"bronze-toast", !!before);
+}
+async function confirmReset(){ if(!confirm("Reset everything? All data will be lost permanently.")) return; S=JSON.parse(JSON.stringify(DEFAULT_STATE)); obForts=[{name:"",balance:""}]; obName=""; draft={}; undoPoint=null; await save(); render(); }
 
 Object.assign(window,{go,toggleEye,onDeployTypeChange,deploy,delTx,delFort,allClear,closeCamp,completeMission,delMission,
   openModal,closeModal,submitRename,submitRenameFort,submitFort,submitInv,submitCamp,submitCampUpdate,submitMission,submitMissionUpdate,
-  exportData,confirmReset,obAddFort,obRmFort,finishSetup,acceptGate,sendFeedback});
+  exportData,importData,setDraft,confirmReset,obAddFort,obRmFort,finishSetup,acceptGate,sendFeedback});
+
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden) checkDay(); });
+window.addEventListener("focus",checkDay);
+setInterval(()=>{ if(!document.hidden) checkDay(); },60000);
+// Another tab saved: take its version, so this tab doesn't later overwrite it with an old one.
+window.addEventListener("storage",async e=>{ if(e.key!==STORE_KEY||!e.newValue) return; await load(); if(!modal) render(); });
 
 (async function(){
   await load();
@@ -911,7 +1061,7 @@ Object.assign(window,{go,toggleEye,onDeployTypeChange,deploy,delTx,delFort,allCl
     S.lastProcessed=todayISO();
     if(struck.length){ await save(); }
     render();
-    if(struck.length){ const b=struck.filter(s=>s.breached); setTimeout(()=>toast(b.length?`${b.length} fortress(es) breached while you were away!`:`${struck.length} invasion(s) struck since your last visit`, b.length?"fire-toast":"bronze-toast"), 300); }
+    if(struck.length) setTimeout(()=>toast(strikeMsg(struck),strikeKind(struck)),300);
   } else {
     render();
   }
